@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Filesystem\FirebaseStorageAdapter;
 use App\Services\ImageStorage;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -49,15 +51,45 @@ class FirebaseStorageTest extends TestCase
         $this->assertInstanceOf(FirebaseStorageAdapter::class, Storage::disk('firebase'));
     }
 
-    public function test_builds_the_disk_from_credentials_in_an_environment_variable(): void
+    /**
+     * Como en Railway: el contenido del JSON en FIREBASE_CREDENTIALS_JSON y ningún archivo.
+     */
+    #[DataProvider('credentialFormats')]
+    public function test_builds_the_disk_from_credentials_in_an_environment_variable(callable $format): void
     {
-        // Como en Railway: el contenido del JSON en FIREBASE_CREDENTIALS_JSON y ningún archivo.
+        $json = json_encode([
+            'type' => 'service_account',
+            'project_id' => 'sit-demo',
+            'private_key' => "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
+            'client_email' => 'api@sit-demo.iam.gserviceaccount.com',
+        ]);
+
         config([
             'filesystems.disks.firebase.credentials' => '/no/existe.json',
-            'filesystems.disks.firebase.credentials_json' => file_get_contents($this->credentials),
+            'filesystems.disks.firebase.credentials_json' => $format($json),
         ]);
 
         $this->assertInstanceOf(FirebaseStorageAdapter::class, Storage::disk('firebase'));
+    }
+
+    public static function credentialFormats(): array
+    {
+        return [
+            'base64' => [fn (string $json) => base64_encode($json)],
+            'JSON tal cual' => [fn (string $json) => $json],
+            // Railway convierte los "\n" escapados de private_key en saltos de línea reales.
+            'JSON con saltos de línea reales' => [fn (string $json) => str_replace('\n', "\n", $json)],
+        ];
+    }
+
+    public function test_invalid_credentials_variable_explains_the_expected_format(): void
+    {
+        config(['filesystems.disks.firebase.credentials_json' => 'no-es-json']);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('FIREBASE_CREDENTIALS_JSON no es válido');
+
+        Storage::disk('firebase');
     }
 
     public function test_urls_use_the_firebase_download_format(): void

@@ -296,24 +296,25 @@ En producción las imágenes **tienen que ir a Firebase Storage** (`MEDIA_DISK=f
 1. **Proyecto y base de datos.** En Railway: **New Project → Deploy from GitHub repo →** `sit-marketplace-api`. Renombra el servicio a `api`. Después, **New → Database → MySQL**.
 2. **Variables compartidas.** En **Project Settings → Shared Variables**, pega el contenido de `.env.production.example` (Raw Editor) y completa:
     - `APP_KEY`: genérala una sola vez con `php artisan key:generate --show` y guárdala también en un gestor de contraseñas. **No la cambies después:** cifra los datos clínicos.
-    - `FIREBASE_CREDENTIALS_JSON`: el JSON de la cuenta de servicio en una sola línea:
-      ```bash
-      node -e "console.log(JSON.stringify(require('./storage/app/private/firebase-credentials.json')))"
+    - `FIREBASE_CREDENTIALS_JSON`: el JSON de la cuenta de servicio en **base64** (pegado tal cual, Railway convierte los `\n` de la clave privada en saltos de línea). Desde la raíz del proyecto, lo copia al portapapeles:
+      ```powershell
+      [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\storage\app\private\firebase-credentials.json")) | Set-Clipboard
       ```
+      Agrégala con **Variables → New Variable** (no en el Raw Editor).
     - `ADMIN_EMAIL` y `ADMIN_PASSWORD`: el primer administrador.
     - `RESEND_API_KEY`: ver el paso 6.
 
     En el servicio `api`, **Variables → Shared Variables → Add all**.
 3. **Dominio.** En `api` → **Settings → Networking → Custom Domain**: `api.tu-dominio.com`. Railway indica el registro `CNAME` que hay que crear en el DNS del dominio y emite el certificado HTTPS.
 4. **Despliegue.** Railway construye la imagen, corre las migraciones y publica. Comprueba `https://api.tu-dominio.com/up`.
-5. **Administrador y almacenamiento.** Con la [CLI de Railway](https://docs.railway.com/guides/cli):
+5. **Administrador y almacenamiento.** En el servicio `api` → pestaña **Console** (ya es una terminal dentro del contenedor):
     ```bash
-    railway login
-    railway link            # elige el proyecto y el servicio api
-    railway ssh -- php artisan db:seed --force     # crea el administrador (sin datos demo)
-    railway ssh -- php artisan media:check         # prueba Firebase Storage
+    php artisan db:seed --force     # crea el administrador (sin datos demo)
+    php artisan media:check         # prueba Firebase Storage
     ```
-    Después, borra `ADMIN_PASSWORD` de las variables.
+    Desde tu computadora, lo mismo con la [CLI de Railway](https://docs.railway.com/guides/cli): `railway ssh -- php artisan db:seed --force`.
+
+    La configuración se cachea al arrancar el contenedor: si agregas o cambias variables, aplica los cambios (**Deploy**) y espera a que termine antes de correr estos comandos. Después, borra `ADMIN_PASSWORD` de las variables y vuelve a aplicar.
 6. **Correo.** Railway bloquea el SMTP saliente en el plan Hobby, por eso el correo sale por la API HTTPS de [Resend](https://resend.com). Crea la cuenta, agrega y verifica el dominio (registros DNS que indica Resend) y crea una API key para `RESEND_API_KEY`. `MAIL_FROM_ADDRESS` debe ser de ese dominio.
 7. **Scheduler.** **New → GitHub repo →** `sit-marketplace-api` otra vez y renómbralo `scheduler`. En **Settings → Config-as-code**, usa `railway.scheduler.json`. En **Variables → Shared Variables → Add all**. No necesita dominio.
 

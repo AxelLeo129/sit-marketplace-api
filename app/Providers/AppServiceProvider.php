@@ -17,10 +17,12 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
+use JsonException;
 use Laravel\Sanctum\Sanctum;
 use League\Flysystem\Filesystem;
 use League\Flysystem\GoogleCloudStorage\GoogleCloudStorageAdapter;
 use League\Flysystem\GoogleCloudStorage\UniformBucketLevelAccessVisibility;
+use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -99,9 +101,12 @@ class AppServiceProvider extends ServiceProvider
      */
     private function registerFirebaseDisk(): void
     {
-        Storage::extend('firebase', function (Application $app, array $config) {
+        // Storage::extend cambia $this dentro de la función: el método se toma antes.
+        $decodeCredentials = $this->decodeFirebaseCredentials(...);
+
+        Storage::extend('firebase', function (Application $app, array $config) use ($decodeCredentials) {
             $credentials = $config['credentials_json']
-                ? ['keyFile' => json_decode($config['credentials_json'], true, flags: JSON_THROW_ON_ERROR)]
+                ? ['keyFile' => $decodeCredentials($config['credentials_json'])]
                 : ['keyFilePath' => $config['credentials']];
 
             $bucket = (new StorageClient(['projectId' => $config['project_id'], ...$credentials]))
@@ -112,5 +117,24 @@ class AppServiceProvider extends ServiceProvider
 
             return new FirebaseStorageAdapter(new Filesystem($adapter, $config), $adapter, $config);
         });
+    }
+
+    /**
+     * Credenciales de FIREBASE_CREDENTIALS_JSON: el JSON en base64 (recomendado) o el
+     * JSON tal cual. Algunos paneles (Railway) convierten los "\n" de private_key en
+     * saltos de línea reales, que no son válidos dentro de un texto JSON: se vuelven a escapar.
+     *
+     * @return array<string, mixed>
+     */
+    private function decodeFirebaseCredentials(string $value): array
+    {
+        $value = trim($value);
+        $json = str_starts_with($value, '{') ? $value : base64_decode($value, true);
+
+        try {
+            return json_decode(str_replace(["\r\n", "\n"], '\n', (string) $json), true, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new RuntimeException('FIREBASE_CREDENTIALS_JSON no es válido: debe ser el JSON de la cuenta de servicio en base64 (ver README).');
+        }
     }
 }
