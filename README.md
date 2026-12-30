@@ -276,10 +276,23 @@ Todas las rutas llevan el prefijo `/api`. Salvo las públicas, requieren el head
 
 La API corre en [Railway](https://railway.com) con la imagen del `Dockerfile` (PHP 8.3 + FrankenPHP) y MySQL de Railway. Son dos servicios del mismo repositorio:
 
-| Servicio | Configuración | Qué hace |
+| Servicio | Qué hace |
+|---|---|
+| `sit-marketplace-api` | Atiende las peticiones. Antes de cada despliegue corre `php artisan migrate --force` y no recibe tráfico hasta que `/up` responde |
+| `scheduler` | Corre `php artisan schedule:work`: limpia los tokens vencidos y el registro de accesos antiguo |
+
+La configuración de cada servicio vive en Railway (**Settings** del servicio), no en el repositorio:
+
+| Ajuste (Settings) | `sit-marketplace-api` | `scheduler` |
 |---|---|---|
-| `api` | `railway.json` | Atiende las peticiones. Antes de cada despliegue corre `php artisan migrate --force` y no recibe tráfico hasta que `/up` responde |
-| `scheduler` | `railway.scheduler.json` | Corre `php artisan schedule:work`: limpia los tokens vencidos y el registro de accesos antiguo |
+| Dockerfile Path | `Dockerfile` | `Dockerfile` |
+| Pre-deploy Command | `php artisan migrate --force` | (vacío) |
+| Custom Start Command | (vacío: usa `docker/start.sh`) | `php artisan schedule:work` |
+| Healthcheck Path | `/up` (timeout 120 s) | (vacío) |
+| Restart Policy | On Failure, 5 reintentos | Always |
+| Variables | Las de producción | Referencias a las de la API: `${{sit-marketplace-api.NOMBRE}}` |
+
+> **No uses `railway config apply`** (Infrastructure as Code) en este proyecto: con la CLI 5.63 el plan borra todas las variables de los servicios aunque el archivo diga `variables: { managed: false }`.
 
 | Archivo | Para qué |
 |---|---|
@@ -293,7 +306,7 @@ En producción las imágenes **tienen que ir a Firebase Storage** (`MEDIA_DISK=f
 
 #### Primera vez
 
-1. **Proyecto y base de datos.** En Railway: **New Project → Deploy from GitHub repo →** `sit-marketplace-api`. Renombra el servicio a `api`. Después, **New → Database → MySQL**.
+1. **Proyecto y base de datos.** En Railway: **New Project → Deploy from GitHub repo →** `sit-marketplace-api`. En **Settings** del servicio, pon los ajustes de la tabla de arriba. Después, **New → Database → MySQL**.
 2. **Variables compartidas.** En **Project Settings → Shared Variables**, pega el contenido de `.env.production.example` (Raw Editor) y completa:
     - `APP_KEY`: genérala una sola vez con `php artisan key:generate --show` y guárdala también en un gestor de contraseñas. **No la cambies después:** cifra los datos clínicos.
     - `FIREBASE_CREDENTIALS_JSON`: el JSON de la cuenta de servicio en **base64** (pegado tal cual, Railway convierte los `\n` de la clave privada en saltos de línea). Desde la raíz del proyecto, lo copia al portapapeles:
@@ -316,7 +329,7 @@ En producción las imágenes **tienen que ir a Firebase Storage** (`MEDIA_DISK=f
 
     La configuración se cachea al arrancar el contenedor: si agregas o cambias variables, aplica los cambios (**Deploy**) y espera a que termine antes de correr estos comandos. Después, borra `ADMIN_PASSWORD` de las variables y vuelve a aplicar.
 6. **Correo.** Railway bloquea el SMTP saliente en el plan Hobby, por eso el correo sale por la API HTTPS de [Resend](https://resend.com). Crea la cuenta, agrega y verifica el dominio (registros DNS que indica Resend) y crea una API key para `RESEND_API_KEY`. `MAIL_FROM_ADDRESS` debe ser de ese dominio.
-7. **Scheduler.** **New → GitHub repo →** `sit-marketplace-api` otra vez y renómbralo `scheduler`. En **Settings → Config-as-code**, usa `railway.scheduler.json`. En **Variables → Shared Variables → Add all**. No necesita dominio.
+7. **Scheduler.** **New → GitHub repo →** `sit-marketplace-api` otra vez y renómbralo `scheduler`. En **Settings**, pon los ajustes de la columna `scheduler` de la tabla. En **Variables**, agrega cada variable de la API como referencia (`${{sit-marketplace-api.NOMBRE}}`) para que siempre tengan el mismo valor. No necesita dominio.
 
 #### Cada despliegue
 
